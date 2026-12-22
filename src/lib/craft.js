@@ -240,7 +240,11 @@ export function computeStages(craft) {
     if (valid) ordered = order.map((i) => stages[i]);
   }
 
-  const defOf = (uid) => { = ordered.reduce((sum, s) => sum + s.dry, 0);
+  const defOf = (uid) => {
+    const instance = (craft.parts || []).find((part) => part.uid === uid);
+    return instance ? getPart(instance.partId) : null;
+  };
+  const totalDry = ordered.reduce((sum, s) => sum + s.dry, 0);
   let massAtIgnition = totalDry + ordered.reduce((sum, s) => sum + s.fuel, 0);
 
   return ordered.map((stage, index) => {
