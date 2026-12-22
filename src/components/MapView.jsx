@@ -30,8 +30,10 @@ const dur = (seconds) => {
 };
 
 import { isModEnabled } from '../lib/mods.js';
+import { predictLanding, impactLabel } from '../lib/trajectories.js';
+import { scanCells, scanCoverage, SCAN_COLS, SCAN_ROWS } from '../lib/scansat.js';
 
-export default function MapView({ state, targetId, onTarget, onBack }) {
+export default function MapView({ state, targetId, onTarget, onBack, scanVersion = 0 }) {
   const [zoom, setZoom] = useState('kerbin');
   const [showArc, setShowArc] = useState(() => isModEnabled('trajectories'));
   const [showScan, setShowScan] = useState(() => isModEnabled('scansat'));
@@ -121,30 +123,39 @@ export default function MapView({ state, targetId, onTarget, onBack }) {
     return points.length > 1 ? `M${points.join('L')}` : '';
   })();
 
-  /* Trajectories: forward-projected arc with the atmospheric entry marker. */
-  const predictedPath = (() => {
-    if (!kerbinView || !showArc) return { path: '', impact: null };
-    const a = orbit.a;
-    const e = orbit.e;
-    if (!Number.isFinite(a) || a <= 0) return { path: '', impact: null };
-    const points = [];
-    let impact = null;
-    for (let i = 0; i <= 96; i += 1) {
-      const t = i / 96;
-      const theta = t * Math.PI * 1.35;
-      const decay = 1 - 0.24 * t * t;
-      const r = ((a * (1 - e * e)) / (1 + e * Math.cos(theta))) * decay;
-      if (!Number.isFinite(r) || r <= 0) continue;
-      const [x, y] = project(r, orbit.angle - orbit.trueAnomaly + theta);
-      points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-      if (r < 600000 && !impact) impact = [x, y];
+  /* Trajectories: forward-simulated atmospheric entry with impact marker. */
+  const predictedPath = useMemo(() => {
+    if (!kerbinView || !showArc) return { path: '', impact: null, impactData: null };
+    const prediction = predictLanding(state, { maxSeconds: 1800 });
+    if (!prediction.points || prediction.points.length < 2) {
+      return { path: '', impact: null, impactData: null };
     }
-    return { path: points.length > 1 ? `M${points.join('L')}` : '', impact };
-  })();
+    const baseAngle = orbit.angle - orbit.trueAnomaly;
+    const points = [];
+    for (const point of prediction.points.slice(0, 140)) {
+      const r = 600000 + Math.max(0, point.altitude);
+      const theta = point.downrange / 600000;
+      const [x, y] = project(r, baseAngle + theta);
+      points.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+    }
+    const last = prediction.points[prediction.points.length - 1];
+    return {
+      path: points.length > 1 ? `M${points.join('L')}` : '',
+      impact: prediction.impact
+        ? project(600000, baseAngle + last.downrange / 600000)
+        : null,
+      impactData: prediction.impact,
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kerbinView, showArc, state, orbit.angle, orbit.trueAnomaly]);
 
-  /* SCANsat: swath coverage ring and biome tick marks over Kerbin. */
-  const scanRadius = scale(600000 + Math.max(40000, (state?.altitude || 0) * 1.6));
-  const scanCoverage = Math.min(99, Math.max(12, Math.round(28 + (state?.altitude || 0) / 4200)));
+  /* SCANsat: mapped altimetry/biome cells painted by orbiting scanners. */
+  const scanCellsNow = useMemo(
+    () => (kerbinView && showScan ? scanCells('kerbin') : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [kerbinView, showScan, scanVersion],
+  );
+  const kerbinCoverage = scanCoverage('kerbin');
 
   return (
     <div className="map-screen">
@@ -163,6 +174,9 @@ export default function MapView({ state, targetId, onTarget, onBack }) {
         >
           SCANSAT
         </button>
+        <span className="map-scan-readout">
+          {showScan ? `KERBIN MAPPED ${kerbinCoverage}%` : 'BOTH PACKS OFF'}
+        </span>
       </div>
       <svg className="map-canvas" viewBox="0 0 640 540" role="img" aria-label="Orbital map of the Kerbol system">
         <defs>
@@ -323,6 +337,54 @@ export default function MapView({ state, targetId, onTarget, onBack }) {
             strokeWidth="1"
             strokeDasharray="4 4"
           />
+        )}
+
+        {showScan && kerbinView && scanCellsNow.length > 0 && (
+          <g className="map-scan-layer" pointerEvents="none">
+            {scanCellsNow.map((cell) => {
+              const lon = ((cell.col + 0.5) / SCAN_COLS) * Math.PI * 2;
+              const lat = ((cell.row + 0.5) / SCAN_ROWS - 0.5) * Math.PI;
+              const disc = scale(600000);
+              const x = kerbinPx[0] + disc * Math.cos(lon) * Math.cos(lat);
+              const y = kerbinPx[1] + disc * Math.sin(lon) * Math.cos(lat);
+              const size = Math.max(2, (disc * 2 * Math.PI) / SCAN_COLS);
+              return (
+                <rect
+                  key={`${cell.col}-${cell.row}`}
+                  x={x - size / 2}
+                  y={y - size / 2}
+                  width={size}
+                  height={size}
+                  fill={cell.color}
+                  opacity={0.22 + cell.revealed * 0.6}
+                />
+              );
+            })}
+          </g>
+        )}
+
+        {predictedPath.path && (
+          <path
+            d={predictedPath.path}
+            fill="none"
+            stroke="url(#trajGradient)"
+            strokeWidth="2"
+            strokeDasharray="7 4"
+            opacity="0.95"
+          />
+        )}
+
+        {predictedPath.impact && (
+          <g
+            className="map-impact"
+            transform={`translate(${predictedPath.impact[0]} ${predictedPath.impact[1]})`}
+          >
+            <path d="M-8 -8 L8 8 M-8 8 L8 -8" stroke="#ffd964" strokeWidth="2.6" />
+            <circle r="12" fill="none" stroke="rgba(255,217,100,0.6)" strokeWidth="1" />
+            <text y="24" textAnchor="middle" className="map-impact-label">
+              IMPACT {impactLabel(predictedPath.impactData)}
+            </text>
+          </g>
         )}
 
         {vesselOrbitPath && <path d={vesselOrbitPath} fill="none" stroke="#8fe36b" strokeWidth="1.6" opacity="0.85" />}

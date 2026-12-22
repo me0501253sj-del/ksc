@@ -868,3 +868,90 @@
 }
 
 .map-mod-btn.active { color: #07130c; background: #3ddc84; border-color: #3ddc84; }
+
+/* ---- DPAI gauge (docking alignment within 2.5 km) ---- */
+.dpai-arm { position: absolute; top: 96px; right: 16px; }
+.dpai-gauge {
+  position: absolute;
+  right: 16px;
+  top: 132px;
+  width: 196px;
+  padding: 10px 12px 12px;
+  background: rgba(13, 17, 23, 0.92);
+  border: 1px solid #2f3a46;
+  border-radius: 10px;
+  color: #e6edf3;
+  z-index: 46;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+.dpai-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 10px; letter-spacing: 0.08em; margin-bottom: 6px; }
+.dpai-head strong { color: #3ddc84; }
+.dpai-head span { color: #9aa8b6; }
+.dpai-dial { display: flex; justify-content: center; }
+.dpai-dial svg { width: 132px; height: 132px; }
+.dpai-ring { fill: none; stroke: rgba(143, 212, 255, 0.4); stroke-width: 1.2; }
+.dpai-tick { fill: none; stroke: rgba(143, 212, 255, 0.75); stroke-width: 1.6; }
+.dpai-needle { stroke-width: 2.4; stroke-linecap: round; }
+.dpai-pitch { stroke: #6fc3ff; }
+.dpai-yaw { stroke: #ffd964; }
+.dpai-roll { stroke: #3ddc84; }
+.dpai-dot { fill: #ff6b6b; }
+.dpai-dot.ok { fill: #3ddc84; }
+.dpai-read { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; margin: 8px 0 6px; }
+.dpai-read div { display: flex; justify-content: space-between; font-size: 10px; }
+.dpai-read dt { color: #8b98a6; }
+.dpai-read dd { margin: 0; font-variant-numeric: tabular-nums; }
+.dpai-status { font-size: 10px; letter-spacing: 0.06em; color: #ffb347; text-align: center; border-top: 1px solid #2f3a46; padding-top: 6px; }
+.dpai-status.ok { color: #3ddc84; }
+
+/* ---- FreeIVA cabin panel ---- */
+.iva-panel {
+  position: absolute;
+  left: 16px;
+  bottom: 210px;
+  width: 232px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: rgba(13, 17, 23, 0.92);
+  border: 1px solid #2f3a46;
+  border-radius: 10px;
+  color: #e6edf3;
+  z-index: 46;
+}
+.iva-head { display: flex; justify-content: space-between; font-size: 10px; letter-spacing: 0.08em; }
+.iva-head strong { color: #6fc3ff; }
+.iva-head span { color: #9aa8b6; }
+.iva-panel .btn.small {
+  font-size: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #30363d;
+  background: #161b22;
+  color: #e6edf3;
+  cursor: pointer;
+}
+.iva-panel .btn.small.active { border-color: #3ddc84; color: #3ddc84; }
+.iva-panel .btn.small:disabled { opacity: 0.4; cursor: default; }
+.iva-row { display: flex; align-items: center; gap: 6px; }
+.iva-module { flex: 1; font-size: 10px; text-align: center; color: #ffd964; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iva-windows { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+
+/* ---- SCANsat chip + map overlays ---- */
+.scansat-chip {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  padding: 6px 10px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #8fe36b;
+  background: rgba(13, 17, 23, 0.88);
+  border: 1px solid #2f3a46;
+  border-radius: 999px;
+  z-index: 44;
+}
+.map-scan-readout { font-size: 10px; letter-spacing: 0.08em; color: #8fe36b; align-self: center; padding-left: 6px; }
+.map-impact-label { font-size: 10px; letter-spacing: 0.05em; fill: #ffd964; }
+.map-scan-layer rect { shape-rendering: crispEdges; }
