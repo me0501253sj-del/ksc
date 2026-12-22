@@ -19,8 +19,8 @@ export default function Tracking({ crafts, flights, onLaunch, onDelete, navigate
           <span className="eyebrow">Tracking Station</span>
           <h2>Vessel registry</h2>
           <p className="sub">
-            Mass, delta-v and cost for every craft in the local hangar, plus the flight log recorded by
-            this browser.
+            Tracking Station registry: mass, delta-v and cost for every craft in the local hangar, plus
+            the flight log recorded by this browser.
           </p>
         </div>
         <div className="row gap">
