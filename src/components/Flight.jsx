@@ -20,6 +20,8 @@ import * as partData from '../data/parts.js';
 import { isModEnabled, reentryDifficulty } from '../lib/mods.js';
 import { createMechjeb, mechjebStep } from '../lib/mechjeb.js';
 import { createThermal, stepThermal } from '../lib/reentry.js';
+import { dockingTelemetry, dpaiDegrees, DPAI_RANGE } from '../lib/dpai.js';
+import { scanTick, hasScanner, scanCoverage } from '../lib/scansat.js';
 import {
   WARP_STEPS,
   advance,
@@ -93,9 +95,32 @@ export default function Flight({ craft, onComplete, onSaveRecording, navigate })
       freeiva: isModEnabled('freeiva'),
       dpai: isModEnabled('dpai'),
       trajectories: isModEnabled('trajectories'),
+      scansat: isModEnabled('scansat'),
     }),
     [],
   );
+  const [dpaiArmed, setDpaiArmed] = useState(true);
+  const [ivaUnbuckled, setIvaUnbuckled] = useState(false);
+  const [ivaHatch, setIvaHatch] = useState(0);
+  const [ivaWindow, setIvaWindow] = useState(0);
+  const [, setScanVersion] = useState(0);
+  const keysRef = useRef(new Set());
+  const scanClockRef = useRef(0);
+
+  const ivaModules = useMemo(() => {
+    const pods = (craft?.parts || [])
+      .map((part) => ({ partId: part.partId, def: getPart(part.partId) }))
+      .filter(({ partId, def }) => {
+        const tag = `${def?.category || ''} ${def?.subcategory || ''} ${partId}`.toLowerCase();
+        return tag.includes('pod') || tag.includes('cabin') || tag.includes('cockpit') || tag.includes('hab');
+      });
+    if (!pods.length) return [{ id: 'pod-0', label: 'Command Pod' }];
+    return pods.slice(0, 8).map(({ partId, def }, index) => ({
+      id: `${partId}-${index}`,
+      label: `${def?.name || partId} #${index + 1}`,
+    }));
+  }, [craft]);
+  const dockTarget = modsOn.dpai && dpaiArmed ? dockingTelemetry(state, true) : null;
   const [mj, setMj] = useState(() => createMechjeb());
   const mjRef = useRef(mj);
   useEffect(() => {
@@ -114,6 +139,8 @@ export default function Flight({ craft, onComplete, onSaveRecording, navigate })
     chute: false,
     warp: 1,
     autoPitch: craft.type === 'rocket',
+    yaw: 0,
+    roll: 0,
   });
 
   useEffect(() => {
@@ -151,6 +178,20 @@ export default function Flight({ craft, onComplete, onSaveRecording, navigate })
         const target = Math.max(4, 90 - ((current.altitude - 900) / 46000) * 90);
         controlsNow.pitch = Math.min(controlsNow.pitch, target);
       }
+
+      /* Manual WASDQE flight steering: W/S pitch nose up/down, A/D yaw, Q/E roll. */
+      const keys = keysRef.current;
+      const steer = (keys.has('w') ? 1 : 0) - (keys.has('s') ? 1 : 0);
+      if (steer !== 0) {
+        const minPitch = current.type === 'plane' ? -15 : 0;
+        controlsNow.pitch = Math.max(
+          minPitch,
+          Math.min(90, (controlsNow.pitch ?? 0) + steer * 34 * realDt),
+        );
+        controlsNow.autoPitch = false;
+      }
+      controlsNow.yaw = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0);
+      controlsNow.roll = (keys.has('q') ? 1 : 0) - (keys.has('e') ? 1 : 0);
 
       let base = current;
       if (modsOn.mechjeb && mjRef.current.open) {
@@ -215,6 +256,15 @@ export default function Flight({ craft, onComplete, onSaveRecording, navigate })
         ].slice(-600);
       }
 
+      /* SCANsat: paint altimetry/biome swaths while a scanner satellite is above 8 km. */
+      if (modsOn.scansat && next.status === 'flying' && hasScanner(craft)) {
+        scanClockRef.current += realDt;
+        if (scanClockRef.current > 0.2) {
+          scanClockRef.current = 0;
+          if (scanTick(next, craft, realDt * 5)) setScanVersion((version) => version + 1);
+        }
+      }
+
       hudClock += realDt;
       if (hudClock > 0.07) {
         hudClock = 0;
@@ -269,13 +319,10 @@ export default function Flight({ craft, onComplete, onSaveRecording, navigate })
         event.preventDefault();
         handleStage();
       } else if (event.key === 'z' || event.key === 'Z') {
-        handleThrottle(Math.min(1, controls.current.throttle + 0.1));
+        // Z snaps to full throttle, X cuts the engine.
+        handleThrottle(1);
       } else if (event.key === 'x' || event.key === 'X') {
-        handleThrottle(Math.max(0, controls.current.throttle - 0.1));
-      } else if (event.key === 'q' || event.key === 'Q') {
-        handlePitch(Math.min(90, controls.current.pitch + 5));
-      } else if (event.key === 'e' || event.key === 'E') {
-        handlePitch(Math.max(0, controls.current.pitch - 5));
+        handleThrottle(0);
       } else if (event.key === 'p' || event.key === 'P') {
         handleChute();
       } else if (event.key === 't' || event.key === 'T') {
@@ -289,8 +336,27 @@ export default function Flight({ craft, onComplete, onSaveRecording, navigate })
         setMapOpen((prev) => !prev);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const isSteer = (event) => ['w', 'a', 's', 'd', 'q', 'e'].includes(event.key.toLowerCase());
+    const onKeyDown = (event) => {
+      if (event.target instanceof HTMLInputElement) return;
+      if (isSteer(event)) {
+        keysRef.current.add(event.key.toLowerCase());
+        event.preventDefault();
+      }
+      onKey(event);
+    };
+    const onKeyUp = (event) => {
+      keysRef.current.delete(event.key.toLowerCase());
+    };
+    const onBlur = () => keysRef.current.clear();
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [handleStage]);
 
   const revert = () => {
@@ -339,6 +405,7 @@ export default function Flight({ craft, onComplete, onSaveRecording, navigate })
           crewName={craft?.crew?.[0]}
           onExitEva={() => setEva(false)}
           thermal={modsOn.reentry ? thermal : null}
+          ivaWindow={ivaWindow}
         />
 
         <FlightCockpit
@@ -408,19 +475,138 @@ export default function Flight({ craft, onComplete, onSaveRecording, navigate })
         {modsOn.reentry && thermal.active && <ThermalHud thermal={thermal} />}
 
         {modsOn.dpai && (
-          <div className="dpai-reticle" aria-label="Docking Port Alignment Indicator">
-            <svg viewBox="0 0 120 120" aria-hidden="true">
-              <circle cx="60" cy="60" r="46" />
-              <circle cx="60" cy="60" r="28" />
-              <path d="M60 8v16M60 96v16M8 60h16M96 60h16" />
-              <path d="M60 46v28M46 60h28" className="dpai-cross" />
-            </svg>
-            <div className="dpai-meta">
+          <button
+            type="button"
+            className={`mod-hud-btn dpai-arm${dpaiArmed ? ' active' : ''}`}
+            onClick={() => setDpaiArmed((value) => !value)}
+          >
+            DPAI <span>{dpaiArmed ? 'TARGETED' : 'STANDBY'}</span>
+          </button>
+        )}
+
+        {dockTarget && dockTarget.inRange && (
+          <div className="dpai-gauge" aria-label="Docking Port Alignment Indicator">
+            <div className="dpai-head">
               <strong>DPAI</strong>
-              <span>TGT {String(targetId || 'mun').toUpperCase()}</span>
-              <span>RNG {format((telemetryNow?.altitude ?? 0) / 1000, 1)} km</span>
-              <span>CLOSING {format(Math.abs(telemetryNow?.verticalSpeed ?? 0))} m/s</span>
+              <span>{dockTarget.target.name.toUpperCase()}</span>
             </div>
+            <div className="dpai-dial">
+              <svg viewBox="0 0 120 120" aria-hidden="true">
+                <circle cx="60" cy="60" r="46" className="dpai-ring" />
+                <circle cx="60" cy="60" r="28" className="dpai-ring" />
+                <path d="M60 8v14M60 98v14M8 60h14M98 60h14" className="dpai-tick" />
+                {/* pitch needle (vertical offset) */}
+                <line
+                  x1="60" y1={60 - dockTarget.pitchError * 34}
+                  x2="60" y2={60 - dockTarget.pitchError * 34 + 24}
+                  className="dpai-needle dpai-pitch"
+                />
+                {/* yaw needle (horizontal offset) */}
+                <line
+                  x1={60 + dockTarget.yawError * 34}
+                  y1="60"
+                  x2={60 + dockTarget.yawError * 34 + 24}
+                  y2="60"
+                  className="dpai-needle dpai-yaw"
+                />
+                {/* roll needle rotates about the port axis */}
+                <g transform={`rotate(${dpaiDegrees(dockTarget.rollError)} 60 60)`}>
+                  <line x1="60" y1="14" x2="60" y2="36" className="dpai-needle dpai-roll" />
+                </g>
+                <circle cx="60" cy="60" r="4" className={dockTarget.aligned ? 'dpai-dot ok' : 'dpai-dot'} />
+              </svg>
+            </div>
+            <dl className="dpai-read">
+              <div>
+                <dt>RANGE</dt>
+                <dd>{format(dockTarget.range, 1)} m</dd>
+              </div>
+              <div>
+                <dt>CLOSING</dt>
+                <dd>{format(dockTarget.closing, 1)} m/s</dd>
+              </div>
+              <div>
+                <dt>LATERAL</dt>
+                <dd>{format(dockTarget.lateral, 2)} m/s</dd>
+              </div>
+              <div>
+                <dt>ROLL</dt>
+                <dd>{dpaiDegrees(dockTarget.rollError)}°</dd>
+              </div>
+              <div>
+                <dt>PITCH</dt>
+                <dd>{dpaiDegrees(dockTarget.pitchError)}°</dd>
+              </div>
+              <div>
+                <dt>YAW</dt>
+                <dd>{dpaiDegrees(dockTarget.yawError)}°</dd>
+              </div>
+            </dl>
+            <div className={`dpai-status${dockTarget.aligned ? ' ok' : ''}`}>
+              {dockTarget.aligned ? 'ALIGNED · CLEAR TO DOCK' : `WITHIN ${DPAI_RANGE} m · ALIGN NEEDLES`}
+            </div>
+          </div>
+        )}
+
+        {modsOn.freeiva && iva && (
+          <div className="iva-panel" aria-label="FreeIVA cabin controls">
+            <div className="iva-head">
+              <strong>FREEIVA</strong>
+              <span>{ivaUnbuckled ? 'FLOATING IN CABIN' : 'SEATED'}</span>
+            </div>
+            <button
+              type="button"
+              className={`btn small${ivaUnbuckled ? ' active' : ''}`}
+              onClick={() => setIvaUnbuckled((value) => !value)}
+            >
+              {ivaUnbuckled ? 'RE-BUCKLE SEAT' : 'UNBUCKLE & FLOAT'}
+            </button>
+            <div className="iva-row">
+              <button
+                type="button"
+                className="btn small"
+                disabled={!ivaUnbuckled}
+                onClick={() =>
+                  setIvaHatch((index) => (index - 1 + ivaModules.length) % ivaModules.length)
+                }
+              >
+                ◀ HATCH
+              </button>
+              <span className="iva-module">{ivaModules[ivaHatch % ivaModules.length]?.label}</span>
+              <button
+                type="button"
+                className="btn small"
+                disabled={!ivaUnbuckled}
+                onClick={() => setIvaHatch((index) => (index + 1) % ivaModules.length)}
+              >
+                HATCH ▶
+              </button>
+            </div>
+            <div className="iva-windows">
+              {['FWD', 'PORT', 'STBD', 'AFT'].map((label, index) => (
+                <button
+                  key={label}
+                  type="button"
+                  className={`btn small${ivaWindow === index ? ' active' : ''}`}
+                  disabled={!ivaUnbuckled && index !== 0}
+                  onClick={() => setIvaWindow(index)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="btn small ghost" onClick={() => setIva(false)}>
+              LEAVE IVA
+            </button>
+          </div>
+        )}
+
+        {modsOn.scansat && (
+          <div className="scansat-chip">
+            SCANsat{' '}
+            {hasScanner(craft)
+              ? `KERBIN ${Math.round(scanCoverage('kerbin') * 100)}%`
+              : 'NO SCANNER'}
           </div>
         )}
       </div>
@@ -486,6 +672,7 @@ export default function Flight({ craft, onComplete, onSaveRecording, navigate })
           targetId={targetId}
           onTarget={setTargetId}
           onBack={() => setMapOpen(false)}
+          scanVersion={scanVersion}
         />
       )}
     </div>

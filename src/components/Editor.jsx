@@ -352,11 +352,16 @@ export default function Editor({ type = 'rocket', crafts = [], settings = {}, on
       setMessage('Auto-stage needs at least two stages.');
       return;
     }
+    // Sequential bottom-to-top staging: boosters first, then liquid stages in
+    // build order (ordered[0] fires first) so every stage fires in turn.
     const order = stats.stages
-      .map((stage, index) => ({ index, solids: stage.hasSolids ? 1 : 0, fuel: stage.fuel }))
-      .sort((a, b) => b.solids - a.solids || b.fuel - a.fuel)
+      .map((stage, index) => ({ index, solids: stage.hasSolids ? 1 : 0 }))
+      .sort((a, b) => b.solids - a.solids || a.index - b.index)
       .map((entry) => entry.index);
-    mutate({ ...craft, stageOrder: order }, 'Auto-staged: boosters fire before liquid cores.');
+    mutate(
+      { ...craft, stageOrder: order },
+      'Auto-staged: stages fire sequentially, boosters before liquid cores.',
+    );
   };
 
   const moveStage = (from, to) => {
