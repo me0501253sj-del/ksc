@@ -1,21 +1,27 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { OrbitCamera, createRenderer, disposeScene, resizeToDisplay } from '../lib/threeSetup.js';
+import { OrbitCamera, disposeScene, resizeToDisplay } from '../lib/threeSetup.js';
 import { buildCraftObject, createParachute, createPlume } from '../lib/threeParts.js';
 import { buildCampusWorld } from './KSCScene.jsx';
 import { createWalker } from '../lib/kerbal.js';
 import { LAUNCH_SITES, launchSiteFor } from '../data/buildings.js';
 import { plasmaColor } from '../lib/reentry.js';
 import { isModEnabled } from '../lib/mods.js';
+import {
+  KERBIN_R,
+  createSkyDome,
+  createKerbinGlobe,
+  createCloudDeck,
+  createWindStreaks,
+} from '../lib/kerbinWorld.js';
 
-const SKY_LOW = new THREE.Color('#8fc4e2');
-const SKY_HIGH = new THREE.Color('#05080d');
-
+/* Stars ring the vessel well inside the far plane; the opaque sky dome writes no
+   depth, so the planet occludes stars naturally while space stays starry. */
 function starField() {
   const count = 1400;
   const positions = new Float32Array(count * 3);
+  const radius = 300000;
   for (let i = 0; i < count; i += 1) {
-    const radius = 2600;
     const theta = Math.random() * Math.PI * 2;
     const phi = Math.acos(2 * Math.random() - 1);
     positions[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
@@ -26,14 +32,17 @@ function starField() {
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   const material = new THREE.PointsMaterial({
     color: '#e9f2ff',
-    size: 7,
+    size: 1400,
     sizeAttenuation: true,
     transparent: true,
     opacity: 0,
     depthWrite: false,
+    fog: false,
   });
   return new THREE.Points(geometry, material);
 }
+
+const IVA_THETA = [0, 1.35, -1.35, Math.PI * 0.72];
 
 export default function FlightScene({
   craft,
@@ -44,11 +53,13 @@ export default function FlightScene({
   onExitEva,
   crewName,
   thermal = null,
+  ivaWindow = 0,
 }) {
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
   const stateRef = useRef(state);
   const thermalRef = useRef(thermal);
+  const ivaWindowRef = useRef(ivaWindow);
 
   useEffect(() => {
     stateRef.current = state;
@@ -59,6 +70,10 @@ export default function FlightScene({
   }, [thermal]);
 
   useEffect(() => {
+    ivaWindowRef.current = ivaWindow;
+  }, [ivaWindow]);
+
+  useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
     if (!canvas || !container) return undefined;
@@ -67,21 +82,31 @@ export default function FlightScene({
     const site = (launchSite && LAUNCH_SITES[launchSite]) || launchSiteFor(craft);
     const isPlane = site.id === 'runway' || craft?.type === 'plane';
 
-    const renderer = createRenderer(canvas);
+    // Logarithmic depth keeps the 600 km planet sharp from the pad to orbit.
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      logarithmicDepthBuffer: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.shadowMap.enabled = false;
 
     const scene = new THREE.Scene();
-    scene.background = SKY_LOW.clone();
+    scene.background = new THREE.Color('#0b1220');
+    scene.fog = new THREE.FogExp2('#8fc4e2', 0.00018);
 
-    const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 6000);
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 50000000);
     const orbit = new OrbitCamera(camera, canvas, {
-      distance: 30,
-      minDistance: 8,
-      maxDistance: 420,
-      theta: isPlane ? -Math.PI / 2 + 0.5 : 0.9,
-      phi: 1.18,
+      distance: isPlane ? 28 : 34,
+      minDistance: 5,
+      maxDistance: 500,
+      theta: isPlane ? -Math.PI / 2 + 0.7 : 0.9,
+      phi: 1.22,
+      minPhi: 0.09,
+      maxPhi: 3.05,
       target: new THREE.Vector3(0, 5, 0),
-      maxPhi: 1.45,
     });
 
     scene.add(new THREE.HemisphereLight('#d6ecfa', '#3c5a38', 1.15));
@@ -92,14 +117,29 @@ export default function FlightScene({
     bounce.position.set(-120, 30, -90);
     scene.add(bounce);
 
+    /* Spherical Kerbin: R = 600,000 m with its centre at (0, -R, 0) so the
+       surface sits at y = 0 directly beneath the KSC launchpad and runway. */
+    const globe = createKerbinGlobe();
+    globe.position.set(0, -KERBIN_R, 0);
+    scene.add(globe);
+
     /* The full daylight Kerbal Space Center peninsula, shifted so the active
        launch site sits at the world origin directly under the vessel. */
     const world = buildCampusWorld();
     world.position.set(-site.position[0], -site.position[1], -site.position[2]);
     scene.add(world);
 
+    const skyDome = createSkyDome();
+    scene.add(skyDome);
+
     const stars = starField();
     scene.add(stars);
+
+    const cloudDeck = createCloudDeck();
+    scene.add(cloudDeck);
+
+    const streaks = createWindStreaks();
+    scene.add(streaks);
 
     /* ---------------------------------------------------------- vessel */
     const vessel = new THREE.Group();
@@ -152,6 +192,7 @@ export default function FlightScene({
         blending: THREE.AdditiveBlending,
         side: THREE.BackSide,
         depthWrite: false,
+        fog: false,
       }),
     );
     plasmaShell.scale.setScalar(Math.max(span, height) * 0.85);
@@ -216,15 +257,17 @@ export default function FlightScene({
     }
 
     orbit.target.set(0, height * 0.5, 0);
-    orbit.distance = Math.max(isPlane ? 24 : 18, height * 1.9, span * 1.7);
+    orbit.distance = Math.max(isPlane ? 26 : 30, height * 1.9, span * 1.7);
 
-    /* FreeIVA: sit the camera inside the command pod looking out the window. */
+    /* FreeIVA: sit the camera inside the command pod at the chosen window. */
     const interior = view === 'iva';
+    const ivaQuat = new THREE.Quaternion();
     if (interior) {
       model.visible = false;
       orbit.target.set(0, height * 0.72, 0);
-      orbit.distance = 5.2;
+      orbit.distance = 4.4;
       orbit.phi = 1.36;
+      orbit.theta = IVA_THETA[0];
     }
     orbit.apply();
 
@@ -246,24 +289,50 @@ export default function FlightScene({
 
       const s = stateRef.current || {};
       const altitude = Math.max(0, s.altitude || 0);
-      const spaceT = Math.min(1, Math.max(0, (altitude - 16000) / 48000));
 
-      scene.background.copy(SKY_LOW).lerp(SKY_HIGH, spaceT);
-      stars.material.opacity = Math.max(0, spaceT - 0.12);
+      /* --------------------------- altitude-driven sky, fog and planet */
+      skyDome.position.copy(camera.position);
+      skyDome.material.uniforms.uAltitude.value = altitude;
+      stars.position.copy(camera.position);
+      stars.material.opacity = Math.max(0, Math.min(1, (altitude - 26000) / 22000));
 
-      // Ground falls away as the vessel climbs; the craft stays at the origin.
+      globe.position.y = -KERBIN_R - altitude;
+      globe.userData.clouds.rotation.y += dt * 0.004;
+
+      // Exponential fog that thins with altitude and clears above 25 km.
+      scene.fog.density = altitude >= 25000 ? 0 : 0.00018 * Math.exp(-altitude / 7500);
+
+      // Drifting 3D cloud deck at 2.5–4 km for altitude and speed reference.
+      cloudDeck.position.y = -altitude;
+      cloudDeck.visible = altitude < 52000;
+      cloudDeck.children.forEach((plane, index) => {
+        plane.position.x = Math.sin(now * 0.00003 * (index + 1)) * 4200;
+        plane.position.y = [2500, 3200, 3900][index];
+      });
+
+      // Speed-wind streaks give a sense of velocity and orientation.
+      const speed = s.speed || 0;
+      streaks.position.copy(camera.position);
+      streaks.visible = speed > 60 && altitude < 32000 && !interior;
+      streaks.material.opacity = Math.min(0.5, Math.max(0, (speed - 60) / 1100));
+      streaks.rotation.z = ((s.roll || 0) * Math.PI) / 180;
+
+      // Local peninsula model stays visible up to 35 km, then hands over to the globe.
+      world.visible = altitude < 35000;
       world.position.y = -site.position[1] - altitude;
 
-      const pitch = Math.min(90, Math.max(0, s.pitch ?? 90));
+      const pitch = Math.min(90, Math.max(-15, s.pitch ?? 90));
+      const heading = ((s.yaw || 0) * Math.PI) / 180;
       if (isPlane) {
-        model.rotation.z = ((pitch * Math.PI) / 180) * 0.45;
+        model.rotation.set(0, Math.PI + heading, ((pitch * Math.PI) / 180) * 0.45, 'YXZ');
+        model.rotation.z += ((s.roll || 0) * Math.PI) / 180;
       } else {
-        model.rotation.z = -(((90 - pitch) * Math.PI) / 180) * 0.9;
+        model.rotation.set(0, heading, -(((90 - pitch) * Math.PI) / 180) * 0.9, 'YXZ');
       }
 
-      const active = s.activeStage ?? 0;
-      plumes.forEach(({ mesh, stage }) => {
-        const live = s.throttle > 0.02 && stage >= active && !s.ended;
+      const active = s.activeStage ?? s.stageIndex ?? 0;
+      plumes.forEach(({ mesh, stage: plumeStage }) => {
+        const live = s.throttle > 0.02 && plumeStage >= active && !s.ended;
         mesh.visible = live;
         if (live) {
           mesh.scale.y = 0.6 + s.throttle * 1.1 + Math.sin(now * 0.03) * 0.08;
@@ -294,10 +363,8 @@ export default function FlightScene({
       }
       if (chute.visible) {
         const agl = Math.max(0, Number(s.altitude ?? 0));
-        // reefing: 0.05 on deployment high up, fully open as altitude drops
         const reef = THREE.MathUtils.clamp((4500 - agl) / 3000, 0.05, 1);
         chute.scale.setScalar(reef * (1 + Math.sin(now * 0.004) * 0.03));
-        // keep the canopy dome pointing skyward whatever the vessel attitude
         const invQuat = vessel.getWorldQuaternion(new THREE.Quaternion()).invert();
         const localUp = new THREE.Vector3(0, 1, 0).applyQuaternion(invQuat).normalize();
         chute.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), localUp);
@@ -305,12 +372,22 @@ export default function FlightScene({
         chute.rotateX(Math.cos(now * 0.0013) * 0.06);
       }
 
-      orbit.target.y = height * 0.5 + altitude * 0;
-      if (walker) {
-        // the Kerbal rides the ground as the vessel climbs away
+      if (interior) {
+        orbit.theta = IVA_THETA[ivaWindowRef.current % IVA_THETA.length] + heading;
+        ivaQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0);
+        orbit.target.set(0, height * 0.72, 0);
+        orbit.distance = 4.4;
+        orbit.apply();
+      } else if (walker) {
         walker.state.groundHeight = -altitude;
         walker.update(dt);
+        orbit.target.y = height * 0.5;
+        orbit.apply();
       } else {
+        orbit.target.y = height * 0.5;
+        // Keep the polar angle inside the 5° top-down … 175° upward window.
+        orbit.phi = Math.min(3.05, Math.max(0.09, orbit.phi));
+        orbit.distance = Math.min(500, Math.max(5, orbit.distance));
         orbit.update?.(dt);
         orbit.apply();
       }
