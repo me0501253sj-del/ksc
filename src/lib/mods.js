@@ -55,7 +55,9 @@ const STORAGE_KEY = 'ksc.v1.mods';
 
 /** Packs that ship preloaded; saved profiles from older builds are migrated on. */
 export const PRELOADED_MODS = ['trajectories', 'dpai', 'scansat', 'freeiva'];
-const MOD_SCHEMA = 2;
+/* Schema 3: profiles saved while the preloaded packs' duplicate defaultOn key
+   kept them off are migrated on, exactly like older profiles. */
+const MOD_SCHEMA = 3;
 
 export const REENTRY_DIFFICULTY = [
   { id: 'visuals', label: 'Visuals Only', blurb: 'Plasma and heating visuals, no part damage.' },

@@ -171,7 +171,6 @@ export const MOD_PACKS = [
       'Draws a red/amber atmospheric prediction arc on the orbital map, accounting for drag and lift, ending in an X marker where the vessel will touch down.',
     features: ['Atmospheric prediction arc on the map', 'Surface impact X marker', 'Entry interface readout'],
     parts: [],
-    defaultOn: false,
   },
   {
     id: 'dpai',
@@ -185,7 +184,6 @@ export const MOD_PACKS = [
       'When another vessel or Clamp-O-Tron port is within 2.5 km, overlays an alignment reticle showing relative pitch/yaw needles, roll angle, lateral drift and closing distance.',
     features: ['Alignment reticle within 2.5 km', 'Pitch / yaw needles', 'Roll angle', 'Lateral drift and closing rate'],
     parts: ['dpai_clampotron'],
-    defaultOn: false,
   },
   {
     id: 'scansat',
@@ -199,7 +197,6 @@ export const MOD_PACKS = [
       'Science scanners that progressively reveal coloured elevation and biome maps of any planet or moon as the satellite passes overhead.',
     features: ['RADAR altimetry scanner', 'Multispectral biome scanner', 'Progressive map reveal per body'],
     parts: ['ss_altimetry', 'ss_multispectral'],
-    defaultOn: false,
   },
   {
     id: 'freeiva',
@@ -213,7 +210,6 @@ export const MOD_PACKS = [
       'Adds an IVA camera mode inside the command pod: glowing instrument panels, window frames looking out at space, mouse-drag look-around and seat switching between crew members.',
     features: ['IVA camera inside the pod', 'Mouse-drag look-around', 'Switch seats between crew', 'Live instrument glow'],
     parts: [],
-    defaultOn: false,
   },
   {
     id: 'stationparts',
